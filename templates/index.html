@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Image Caption Studio Pro</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="loader-box">
+      <div class="spinner"></div>
+      <p id="loadingText">Generating captions...</p>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row short"></div>
+    </div>
+  </div>
+
+  <div class="page-shell two-col">
+    <section class="panel left-panel">
+      <div class="header">
+        <h1>Caption Studio Pro</h1>
+        <p>Top-3 smart captions, style controls, favorites and modern workflow.</p>
+      </div>
+
+      <form method="post" enctype="multipart/form-data" id="caption-form">
+        <div id="dropzone" class="dropzone">
+          <p><strong>Drag & Drop</strong> image here or click to browse</p>
+          <small>Supports JPG, PNG, WEBP and BMP</small>
+          <input id="image-input" type="file" name="image" accept="image/*" required />
+        </div>
+
+        <div class="control-row">
+          <label for="style">Caption Style</label>
+          <select name="style" id="style">
+            <option value="casual" {% if selected_style == 'casual' %}selected{% endif %}>Casual</option>
+            <option value="professional" {% if selected_style == 'professional' %}selected{% endif %}>Professional</option>
+            <option value="instagram" {% if selected_style == 'instagram' %}selected{% endif %}>Instagram</option>
+            <option value="seo" {% if selected_style == 'seo' %}selected{% endif %}>SEO</option>
+          </select>
+        </div>
+
+
+
+        <button type="submit" id="submit-btn">Generate Top-3 Captions</button>
+      </form>
+
+      <div class="preview" id="preview">
+        <span>Select an image to preview it before captioning.</span>
+      </div>
+    </section>
+
+    <section class="panel right-panel">
+      {% if error %}
+        <div class="error-banner">{{ error }}</div>
+      {% endif %}
+
+      {% if top_captions %}
+        <div class="result-head">
+          <h2>Top Captions</h2>
+          {% if selected_image %}
+            <img src="{{ selected_image }}" alt="Uploaded preview" class="thumb">
+          {% endif %}
+        </div>
+
+        <div class="cards-grid">
+          {% for cap in top_captions %}
+            <article class="caption-card result-card">
+              <p id="cap-{{ loop.index0 }}">{{ cap }}</p>
+              <div class="card-actions">
+                <button type="button" class="mini-btn copy-btn" data-target="cap-{{ loop.index0 }}">Copy</button>
+                <button type="button" class="mini-btn edit-btn" data-target="cap-{{ loop.index0 }}">Edit</button>
+                <form method="post" class="inline-form">
+                  <input type="hidden" name="action" value="save_favorite">
+                  <input type="hidden" name="favorite_caption" value="{{ cap }}">
+                  <input type="hidden" name="favorite_image" value="{{ selected_image or '' }}">
+                  <button type="submit" class="mini-btn">Save</button>
+                </form>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      <div class="split-section">
+        <div class="caption-card">
+          <div class="history-head">
+            <h3>Recent</h3>
+            <form method="post" class="inline-form">
+              <input type="hidden" name="action" value="clear_history">
+              <button type="submit" class="clear-btn">Clear</button>
+            </form>
+          </div>
+          <ul class="history-list">
+            {% for item in recent_captions %}
+              <li>{{ item.caption }}</li>
+            {% else %}
+              <li class="muted">No recent captions yet.</li>
+            {% endfor %}
+          </ul>
+        </div>
+
+        <div class="caption-card">
+          <div class="history-head">
+            <h3>Favorites</h3>
+            <form method="post" class="inline-form">
+              <input type="hidden" name="action" value="clear_favorites">
+              <button type="submit" class="clear-btn">Clear</button>
+            </form>
+          </div>
+          <ul class="history-list">
+            {% for item in favorite_captions %}
+              <li>{{ item.caption }}</li>
+            {% else %}
+              <li class="muted">No favorites saved yet.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>Powered by local AI captioning with enhanced UI workflow.</footer>
+
+  <script>
+    const input = document.getElementById('image-input');
+    const preview = document.getElementById('preview');
+    const form = document.getElementById('caption-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const dropzone = document.getElementById('dropzone');
+    const overlay = document.getElementById('loadingOverlay');
+    const loadingText = document.getElementById('loadingText');
+
+    function updatePreview(file) {
+      if (!file) {
+        preview.innerHTML = '<span>Select an image to preview it before captioning.</span>';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        preview.innerHTML = `<img src="${event.target.result}" alt="Image preview" />`;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      updatePreview(file);
+    });
+
+    form.addEventListener('submit', () => {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Generating...';
+      loadingText.textContent = {{ "Model loading... first request may be slower."|tojson if model_loading else "Generating captions..."|tojson }};
+      overlay.classList.remove('hidden');
+    });
+
+    ['dragenter', 'dragover'].forEach((eventName) => {
+      dropzone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dragging');
+      });
+    });
+    ['dragleave', 'drop'].forEach((eventName) => {
+      dropzone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dragging');
+      });
+    });
+    dropzone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!file) return;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      updatePreview(file);
+    });
+
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const el = document.getElementById(btn.dataset.target);
+        if (!el) return;
+        await navigator.clipboard.writeText(el.textContent.trim());
+        btn.textContent = 'Copied';
+        setTimeout(() => btn.textContent = 'Copy', 1000);
+      });
+    });
+
+    document.querySelectorAll('.edit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById(btn.dataset.target);
+        if (!el) return;
+        const updated = prompt('Edit caption', el.textContent.trim());
+        if (updated && updated.trim()) {
+          el.textContent = updated.trim();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
